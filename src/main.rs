@@ -532,7 +532,7 @@ fn license_status() -> i32 {
                 license::FREE_DAILY_OCR,
             );
             println!(
-                "pro       {} or {}",
+                "pro       {} or {}, VAT excluded",
                 license::PRICE_MONTHLY,
                 license::PRICE_YEARLY
             );

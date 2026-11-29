@@ -13,6 +13,15 @@ Where a change only affects one system, the entry says so. macOS, Windows and
 Linux are released separately, so a version number can appear on one of them
 days before the others.
 
+## Unreleased
+
+**Pro is now $2.67 a month or $21.89 a year before tax.** Where your country
+charges VAT or sales tax on a purchase, it is now added on top at checkout
+instead of being taken out of the price, so the price the app and the website
+quote is the same everywhere. The yearly plan works out to more than three
+months free. The checkout shows the exact total for your country before you
+pay.
+
 ## 0.4.24 — 2026-11-06
 
 **A free day of Pro to try, no card needed.** Claim one free day of unlimited

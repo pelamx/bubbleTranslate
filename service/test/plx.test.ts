@@ -60,10 +60,10 @@ it("is not offered, and refuses an order, without a mint, treasury and rate", as
 
 it("quotes the dollar price in PLX and issues Pro once the chain shows it paid", async () => {
   const created: any = await (await checkout("yearly")).json();
-  // $20 at $0.50 a PLX.
-  expect(created.plx).toBe("40");
+  // $21.89 at $0.50 a PLX.
+  expect(created.plx).toBe("43.78");
   expect(created.url).toBe(
-    `solana:${TREASURY}?amount=40&spl-token=${MINT}&reference=${await plxReference(created.ref)}` +
+    `solana:${TREASURY}?amount=43.78&spl-token=${MINT}&reference=${await plxReference(created.ref)}` +
       "&label=bubbleTranslate&message=bubbleTranslate+Pro",
   );
 
@@ -71,7 +71,7 @@ it("quotes the dollar price in PLX and issues Pro once the chain shows it paid",
   expect(await (await call(`/v1/plx/${created.ref}`)).json()).toEqual({ status: "pending" });
 
   vi.restoreAllMocks();
-  chain(tx(40_000_000_000n));
+  chain(tx(43_780_000_000n));
   expect(await (await call(`/v1/plx/${created.ref}`)).json()).toEqual({ status: "paid" });
   expect(await (await call(`/v1/plx/${created.ref}`)).json()).toEqual({ status: "paid" });
 
@@ -84,14 +84,14 @@ it("quotes the dollar price in PLX and issues Pro once the chain shows it paid",
 
 it("does not pay for an order with too little PLX, or with a transaction already used", async () => {
   const short: any = await (await checkout("monthly")).json();
-  chain(tx(3_999_999_999n));
+  chain(tx(5_339_999_999n));
   expect(await (await call(`/v1/plx/${short.ref}`)).json()).toEqual({ status: "pending" });
 
   vi.restoreAllMocks();
   const first: any = await (await checkout("monthly")).json();
   const second: any = await (await checkout("monthly")).json();
   // One transaction that names both orders' references pays only one of them.
-  chain(tx(4_000_000_000n));
+  chain(tx(5_340_000_000n));
   expect(await (await call(`/v1/plx/${first.ref}`)).json()).toEqual({ status: "paid" });
   expect(await (await call(`/v1/plx/${second.ref}`)).json()).toEqual({ status: "pending" });
   expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM licences").first<any>()).n).toBe(1);

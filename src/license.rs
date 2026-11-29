@@ -41,13 +41,18 @@ pub const FREE_DAILY_OCR: u32 = 3;
 /// These are the display prices. The amount actually charged lives in Paddle,
 /// which prices the transaction in the buyer's own currency and adds tax, so
 /// this is what the app says rather than what the card is debited.
-pub const PRICE_MONTHLY: &str = "$2/month";
-pub const PRICE_YEARLY: &str = "$20/year";
+pub const PRICE_MONTHLY: &str = "$2.67/month";
+pub const PRICE_YEARLY: &str = "$21.89/year";
 /// What the yearly price saves against twelve monthly ones, in months: the
 /// bubble says it when the allowance runs out. A test below holds it to the
 /// two prices above, so changing one without the other fails rather than
 /// promising a saving that is not there.
-pub const YEARLY_MONTHS_FREE: u32 = 2;
+pub const YEARLY_MONTHS_FREE: u32 = 3;
+/// Said beside the prices wherever the app quotes them: they are before tax,
+/// which Paddle adds at checkout for the buyer's country.
+pub fn vat_excluded() -> &'static str {
+    crate::i18n::t("VAT excluded", "KDV hariç", "IVA no incluido")
+}
 
 /// Where the app sends someone who wants to subscribe, and where it sends a
 /// subscriber who wants to cancel. Both take a `?src=` so the funnel can be
@@ -951,7 +956,7 @@ mod tests {
     /// The saving the bubble promises is the one the prices give.
     #[test]
     fn yearly_saving_matches_the_prices() {
-        let dollars = |p: &str| -> u32 {
+        let dollars = |p: &str| -> f64 {
             p.trim_start_matches('$')
                 .split('/')
                 .next()
@@ -961,7 +966,7 @@ mod tests {
         };
         let monthly = dollars(PRICE_MONTHLY);
         let yearly = dollars(PRICE_YEARLY);
-        assert_eq!((12 * monthly - yearly) / monthly, YEARLY_MONTHS_FREE);
+        assert_eq!(((12.0 * monthly - yearly) / monthly).floor() as u32, YEARLY_MONTHS_FREE);
     }
 
     /// The placeholder must never verify anything. If this ever passes by

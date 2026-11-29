@@ -17,13 +17,13 @@ existed, and the reason it should stay that way.
 | | Everywhere |
 |---|---|
 | Processor | Paddle |
-| Monthly | $2 |
-| Yearly | $20 |
+| Monthly | $2.67 |
+| Yearly | $21.89 |
 | Renews itself | yes |
 | Tax and invoicing | Paddle's, as merchant of record |
 
 Paddle prices the transaction in the buyer's own currency and adds the local
-tax, so $2/$20 are the figures the product quotes rather than what every card
+tax, so $2.67/$21.89 are the figures the product quotes rather than what every card
 is debited.
 
 The free tier is ten translations a day, counted at the user's local midnight.

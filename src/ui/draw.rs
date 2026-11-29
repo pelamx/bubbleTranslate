@@ -178,7 +178,7 @@ impl BubbleApp {
                     // out is someone who uses it daily, which is who the
                     // yearly plan is cheaper for.
                     egui::RichText::new(format!(
-                        "{} {} ({}) {} {}.",
+                        "{} {} ({}) {} {}, {}.",
                         t(
                             "They come back at midnight. Pro removes the limit —",
                             "Gece yarısı yenilenir. Pro sınırı kaldırır —",
@@ -198,6 +198,7 @@ impl BubbleApp {
                         },
                         t("or", "ya da", "o"),
                         license::PRICE_MONTHLY,
+                        license::vat_excluded(),
                     ))
                     .size(12.0)
                     .color(pal().text_muted),

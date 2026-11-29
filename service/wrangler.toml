@@ -46,8 +46,8 @@ SUPPORT_EMAIL = "support@bubbletranslate.app"
 # never disagree. Now "production": real cards, real money.
 PADDLE_ENV = "production"
 
-# From the Paddle catalogue, `pri_...`. The prices themselves ($2/month,
-# $20/year) are set in Paddle, not here — Paddle is the merchant of record and
+# From the Paddle catalogue, `pri_...`. The prices themselves ($2.67/month,
+# $21.89/year) are set in Paddle, not here — Paddle is the merchant of record and
 # owns what the customer is charged, including tax.
 #
 # These four values move together, and they are live as of the switch to
