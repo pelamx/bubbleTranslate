@@ -844,6 +844,40 @@ async function hubEntitlement(env: Env, request: Request): Promise<Response> {
   return json({ expires_at: until });
 }
 
+/** The licences bought here (not through the Hub) with an email address, so the Hub can show them in the Pelamx ID
+ *  that verified that address. Never a key: only the hash is kept anyway. */
+async function hubLicences(env: Env, request: Request): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  const raw = await request.text();
+  if (!env.HUB_SECRET || raw.length > 1024 || !(await hubSignatureOk(env.HUB_SECRET, request.headers.get("x-hub-signature") ?? "", raw))) {
+    return json({ error: "Bad signature." }, 401);
+  }
+  let email = "";
+  try {
+    email = String(JSON.parse(raw)?.email ?? "").trim().toLowerCase();
+  } catch {}
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Bad payload." }, 400);
+  const { results } = await env.DB.prepare(
+    `SELECT l.id, l.provider, l.cycle, l.status, l.expires_at, l.created_at,
+            (SELECT COUNT(*) FROM seats s WHERE s.licence_id = l.id) AS devices
+       FROM licences l WHERE lower(l.email) = ? AND l.provider != 'hub' ORDER BY l.created_at DESC LIMIT 50`,
+  )
+    .bind(email)
+    .all<{ id: string; provider: string; cycle: string; status: string; expires_at: number; created_at: number; devices: number }>();
+  return json({
+    licences: results.map((l) => ({
+      id: l.id,
+      // paddle: card; plx: the PLX token; pelamx: a pelamx.com PLX balance; manual: issued by hand.
+      paid_with: l.provider,
+      cycle: l.cycle,
+      status: l.status,
+      expires_at: l.expires_at,
+      created_at: l.created_at,
+      devices: l.devices,
+    })),
+  });
+}
+
 /** `x-hub-signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "t.body")>`, at most five minutes from now. */
 export async function hubSignatureOk(secret: string, header: string, raw: string): Promise<boolean> {
   const parts = Object.fromEntries(header.split(",").map((s) => s.trim().split("=")));
@@ -1528,6 +1562,8 @@ async function route(request: Request, env: Env): Promise<Response> {
         return await plxBalanceCallback(env, request);
       case "/v1/hub/entitlement":
         return await hubEntitlement(env, request);
+      case "/v1/hub/licences":
+        return await hubLicences(env, request);
       case "/account":
         return await account(env, request, url);
       case "/account/portal":

@@ -28,6 +28,22 @@ it("refuses calls that are not signed by the Hub, or are stale, or ask for somet
   expect((await call(day)).status).toBe(400);
 });
 
+it("lists what was bought here with an address for the Hub, without keys or the Hub's own sales", async () => {
+  const add = (id: string, provider: string, status: string, email: string) =>
+    hubEnv.DB.prepare(`INSERT INTO licences (id, key_hash, plan, cycle, status, seat_limit, expires_at, email, provider, created_at)
+                        VALUES (?, ?, 'pro', 'yearly', ?, 3, ?, ?, ?, ?)`).bind(id, id + "-hash", status, now() + 86400, email, provider, now()).run();
+  await add("lc_list_1", "paddle", "active", "Owner@Example.org");
+  await add("lc_list_2", "manual", "active", "owner@example.org");
+  await add("hub_list_3", "hub", "active", "owner@example.org");
+  await add("lc_list_4", "paddle", "refunded", "other@example.org");
+  const b = JSON.stringify({ email: "OWNER@example.org" });
+  const req = async (sig: string) => worker.fetch(new Request("https://api.bubbletranslate.app/v1/hub/licences", { method: "POST", body: b, headers: { "x-hub-signature": sig } }), hubEnv);
+  expect((await req(await sign(b, now(), "wrong"))).status).toBe(401);
+  const got: any = await (await req(await sign(b))).json();
+  expect(got.licences.map((l: any) => [l.id, l.paid_with, l.status]).sort()).toEqual([["lc_list_1", "paddle", "active"], ["lc_list_2", "manual", "active"]]);
+  expect(JSON.stringify(got)).not.toContain("hash");
+});
+
 it("one licence per Hub customer: the key once, renewals move its end, a refund stops it at once", async () => {
   const first: any = await (await call(body(now() + 32 * 86400))).json();
   expect(first.licence_key).toMatch(/^BT(-[23456789A-HJKMNP-Z]{5}){3}$/);
