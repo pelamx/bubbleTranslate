@@ -62,6 +62,10 @@ export interface Env {
   PARTNER_BT_SECRET?: string;
   PELAMX_BASE?: string;
 
+  // -- Pelamx All Access (hub.pelamx.com) -----------------------------------
+  /** Signs the Hub's call to /v1/hub/entitlement; the Hub's FULFIL_SECRET_BUBBLETRANSLATE. Unset = refused. */
+  HUB_SECRET?: string;
+
   // -- Delivering the key ----------------------------------------------------
   /** Optional. Without it the key is shown on the success page and logged,
    *  which is enough to buy and use the app but leaves the customer nothing

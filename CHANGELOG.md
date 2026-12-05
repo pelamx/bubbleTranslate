@@ -15,6 +15,13 @@ days before the others.
 
 ## Unreleased
 
+**Pro in bubbleTranslate and deskMonk with one subscription.** Pelamx All
+Access is a new way to pay: one card subscription on hub.pelamx.com unlocks
+Pro in both apps. Your Pelamx ID there shows both licence keys, your invoices
+and the renewal date, and cancelling or renewing it moves both apps at once.
+Nothing changes in the app: the key you get is an ordinary bubbleTranslate
+key, pasted in the same place.
+
 **Pro is now $2.67 a month or $21.89 a year before tax.** Where your country
 charges VAT or sales tax on a purchase, it is now added on top at checkout
 instead of being taken out of the price, so the price the app and the website
