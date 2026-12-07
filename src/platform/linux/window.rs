@@ -60,10 +60,32 @@ pub fn keep_on_all_workspaces() -> bool {
     hyprland_pin()
 }
 
-/// The bubble's window title, which is the app name `run_native` is given.
-/// The main window sets its own (`bubbleTranslate`), so the two are told
-/// apart by it — the compositor reports no X11 window id to match on instead.
-const BUBBLE_TITLE: &str = "bubbleTranslate";
+/// The bubble's window title, set in `main`. The main window is titled
+/// `bubbleTranslate`, so the two are told apart by it — the compositor
+/// reports no X11 window id to match on instead.
+const BUBBLE_TITLE: &str = "bubbleTranslate bubble";
+
+/// Asks Hyprland to draw nothing around the bubble but the bubble.
+///
+/// Omarchy 4.6 turned on blur, which shows through the transparent corners
+/// as a dark rectangle, and loads a titlebar plugin that puts a bar on every
+/// floating window. Named rules, so adding them again replaces them rather
+/// than stacking more; added before each pin too, because a config reload
+/// drops runtime rules. The titlebar rule only where the plugin is loaded:
+/// Hyprland records an unknown key as a config error, which it shows.
+/// Hyprland before 0.56 has no `eval` and refuses the call, which is fine:
+/// the bubble looked right there without rules.
+fn hyprland_rules() {
+    let script = format!(
+        "local m = {{ class = '^bubbleTranslate$', title = '^{BUBBLE_TITLE}$' }} \
+         hl.window_rule({{ name = 'bubbleTranslate-bare', match = m, \
+         no_blur = true, no_shadow = true, border_size = 0 }}) \
+         if hl.plugin and hl.plugin.hyprbars then \
+         hl.window_rule({{ name = 'bubbleTranslate-no-titlebar', match = m, \
+         ['hyprbars:no_bar'] = true }}) end"
+    );
+    let _ = hyprctl(&["eval", &script]);
+}
 
 /// Asks Hyprland to pin the bubble.
 ///
@@ -176,6 +198,11 @@ fn pin_via_hyprctl() -> Result<bool, String> {
         return Ok(false);
     };
 
+    // Once per show, pinned or not: a config reload since the last one
+    // dropped the rules, and adding them back applies them to the bubble
+    // already on screen.
+    hyprland_rules();
+
     if bubble.get("pinned").and_then(|v| v.as_bool()) == Some(true) {
         return Ok(true);
     }
@@ -185,6 +212,7 @@ fn pin_via_hyprctl() -> Result<bool, String> {
         .and_then(|v| v.as_str())
         .ok_or("client has no address")?;
     let target = format!("address:{address}");
+
 
     // Pinning only applies to floating windows — a tiled one has a place in
     // the layout of one workspace by definition. The bubble is floating
@@ -250,6 +278,48 @@ pub fn mark_as_notification(window: u32) {
     if let Err(err) = mark(window) {
         crate::trace!("window: could not mark the bubble as a notification: {err}");
     }
+    // Before the first map, which is when Hyprland reads rules.
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        hyprland_rules();
+        watch_reloads();
+    }
+}
+
+/// Puts the rules back each time Hyprland reloads its config, which drops
+/// them — a theme change, a monitor plugged in. Without this a bubble on
+/// screen at that moment would be blurred until it next opened.
+///
+/// One thread, once per run, reading Hyprland's event socket. It ends when
+/// the socket does, which is when Hyprland does.
+fn watch_reloads() {
+    use std::io::BufRead;
+
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let (Some(signature), Some(runtime)) = (
+            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE"),
+            std::env::var_os("XDG_RUNTIME_DIR"),
+        ) else {
+            return;
+        };
+        let path = std::path::PathBuf::from(runtime)
+            .join("hypr")
+            .join(signature)
+            .join(".socket2.sock");
+        let Ok(stream) = std::os::unix::net::UnixStream::connect(&path) else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("hyprland-reloads".into())
+            .spawn(move || {
+                for line in std::io::BufReader::new(stream).lines() {
+                    let Ok(line) = line else { return };
+                    if line.starts_with("configreloaded>>") {
+                        hyprland_rules();
+                    }
+                }
+            });
+    });
 }
 
 fn mark(window: u32) -> Result<(), String> {

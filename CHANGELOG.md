@@ -15,6 +15,14 @@ days before the others.
 
 ## Unreleased
 
+**The bubble no longer comes up with a titlebar and a blurred frame around it
+on Omarchy 4.6 (Linux).** Omarchy 4.6 puts a titlebar on every floating window
+and blurs whatever shows through a window's see-through edges, and the bubble
+got both: a bar with window buttons on top, and a dark, blurred rectangle
+around its rounded corners. The bubble now asks Hyprland to leave it bare, and
+asks again whenever Hyprland reloads its settings — after a theme change, for
+instance — so it stays that way.
+
 **Pro in bubbleTranslate and deskMonk with one subscription.** Pelamx All
 Access is a new way to pay: one card subscription on hub.pelamx.com unlocks
 Pro in both apps. Your Pelamx ID there shows both licence keys, your invoices

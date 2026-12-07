@@ -270,7 +270,15 @@ fn main() -> eframe::Result<()> {
         .with_taskbar(false)
         // The X11 `WM_CLASS` and the Wayland app id, so a window manager can
         // be told about the bubble by name.
-        .with_app_id("bubbleTranslate");
+        .with_app_id("bubbleTranslate")
+        // On Linux, not the title the main window has: Hyprland rules tell
+        // the two apart by it. See `platform::linux::window`. Elsewhere the
+        // app name, which is what the bubble was always titled.
+        .with_title(if cfg!(target_os = "linux") {
+            "bubbleTranslate bubble"
+        } else {
+            "bubbleTranslate"
+        });
 
     let options = eframe::NativeOptions {
         viewport,
