@@ -1,14 +1,14 @@
 {
   "linux": {
-    "version": "0.4.24",
-    "url": "https://github.com/pelamx/downloads/releases/download/v0.4.24/bubbleTranslate-linux-x86_64"
+    "version": "0.4.25",
+    "url": "https://github.com/pelamx/downloads/releases/download/v0.4.25/bubbleTranslate-linux-x86_64"
   },
   "macos": {
     "version": "0.4.24",
-    "url": "https://github.com/pelamx/downloads/releases/download/v0.4.24/bubbleTranslate.dmg"
+    "url": "https://github.com/pelamx/downloads/releases/download/v0.4.25/bubbleTranslate.dmg"
   },
   "windows": {
     "version": "0.4.24",
-    "url": "https://github.com/pelamx/downloads/releases/download/v0.4.24/bubbleTranslate-windows-x64.zip"
+    "url": "https://github.com/pelamx/downloads/releases/download/v0.4.25/bubbleTranslate-windows-x64.zip"
   }
 }
