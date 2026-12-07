@@ -13,7 +13,7 @@ Where a change only affects one system, the entry says so. macOS, Windows and
 Linux are released separately, so a version number can appear on one of them
 days before the others.
 
-## Unreleased
+## 0.4.25 — 2026-12-07
 
 **The bubble no longer comes up with a titlebar and a blurred frame around it
 on Omarchy 4.6 (Linux).** Omarchy 4.6 puts a titlebar on every floating window
