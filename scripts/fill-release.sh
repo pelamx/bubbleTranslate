@@ -112,7 +112,12 @@ if gh release download "$TAG" -R "$REPO" -D "$WORK/sums" --clobber \
     (
         cd "$WORK/sums" || exit 0
         # Sorted, so the file does not churn on the order the downloads arrive.
-        shasum -a 256 $(ls | sort) > SHA256SUMS.txt
+        # shasum on the Mac, sha256sum on Linux; the same lines either way.
+        if command -v shasum >/dev/null; then
+            shasum -a 256 $(ls | sort) > SHA256SUMS.txt
+        else
+            sha256sum $(ls | sort) > SHA256SUMS.txt
+        fi
         gh release upload "$TAG" -R "$REPO" SHA256SUMS.txt --clobber >/dev/null
     )
     echo "  rewrote SHA256SUMS.txt over every asset in $TAG"
