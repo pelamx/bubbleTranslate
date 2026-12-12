@@ -8,7 +8,7 @@ import { type Balance, paddleBalance } from "./balance";
 import { anthropicAccount, claudeCard, claudeReported } from "./claude";
 import { deeplAccount, deeplCard, deeplUse } from "./deepl";
 import { credit, haikuCard, wordUse } from "./haiku";
-import { channels, channelsCard, churn, conversionByCountry, conversionCard } from "./growth";
+import { activation, activationCard, channels, channelsCard, churn, conversionByCountry, conversionCard } from "./growth";
 import { observabilityCard } from "../observability";
 import { screenCard, screenUse } from "./screen";
 import { siteVisits, sourceName, visitsCard } from "./visits";
@@ -855,7 +855,7 @@ function sourcesCard(rows: SourceRow[]): string {
      </section>`;
 }
 
-function countriesCard(rows: CountryRow[]): string {
+function countriesCard(rows: CountryRow[], allTime = false): string {
   const body = rows.length
     ? rows
         .map(
@@ -863,16 +863,16 @@ function countriesCard(rows: CountryRow[]): string {
             <td class="num"><b>${r.n}</b></td><td class="num">${r.week}</td></tr>`,
         )
         .join("")
-    : `<tr><td colspan="3" class="muted">No installs this month.</td></tr>`;
+    : `<tr><td colspan="3" class="muted">No installs ${allTime ? "yet" : "this month"}.</td></tr>`;
   return `<section class="card">
-       <p class="label">Installs by country, last 30 days</p>
+       <p class="label">Installs by country, ${allTime ? "all time" : "last 30 days"}</p>
        <div class="scroll"><table>
          <tr><th>Country</th><th class="num">Installs</th><th class="num">Seen this week</th></tr>
          ${body}
        </table></div>
        <p class="muted foot">From the country Cloudflare reads off each ping's address; the address
          itself is not stored. Recorded from 25 September 2026, so an install that has not pinged
-         since shows as not recorded yet. Your own machines are left out.</p>
+         since shows as not recorded yet. Your own machines are left out.${allTime ? " An install not seen for 13 months is deleted, so it leaves this count." : ""}</p>
      </section>`;
 }
 
@@ -1388,7 +1388,7 @@ export function delta(today: number, yesterday: number): string {
 
 export async function dashboard(env: Env, query: string, notice: Notice = {}): Promise<Response> {
   const observability = await observabilityCard(env);
-  const [s, u, p, byOs, mineOs, licOs, rows, failures, people, hl, vers, downloadsNow, pub, log, hooks, ending, money, share, backends, byCountry, hits, funnel, bySource, ups, versCountry, licCountry, refunds, balance, licBySub, whyCancel, claudeUse, claudeBill, deeplDays, deeplMonth, screen, byChannel, payByCountry, churnMonths, words, haikuCredit, translations, perInstall, visits] = await Promise.all([
+  const [s, u, p, byOs, mineOs, licOs, rows, failures, people, hl, vers, downloadsNow, pub, log, hooks, ending, money, share, backends, byCountry, allCountry, hits, funnel, bySource, ups, versCountry, licCountry, refunds, balance, licBySub, whyCancel, claudeUse, claudeBill, deeplDays, deeplMonth, screen, byChannel, payByCountry, churnMonths, words, haikuCredit, translations, perInstall, visits, activated] = await Promise.all([
     stats(env),
     usage(env),
     pulse(env),
@@ -1409,6 +1409,7 @@ export async function dashboard(env: Env, query: string, notice: Notice = {}): P
     proShare(env),
     providerHealth(env),
     countries(env),
+    countries(env, 0),
     limitHits(env),
     buyFunnel(env),
     sources(env),
@@ -1434,6 +1435,7 @@ export async function dashboard(env: Env, query: string, notice: Notice = {}): P
     translateUse(env),
     installUse(env),
     siteVisits(env),
+    activation(env),
   ]);
   const dl = downloadsNow?.total ?? null;
 
@@ -1714,11 +1716,15 @@ export async function dashboard(env: Env, query: string, notice: Notice = {}): P
 
      ${visitsCard(visits)}
 
+     ${activationCard(activated)}
+
      ${funnelCard(funnel)}
 
      ${sourcesCard(bySource)}
 
      ${countriesCard(byCountry)}
+
+     ${countriesCard(allCountry, true)}
      </div>
 
      ${licenceCountriesCard(licCountry)}

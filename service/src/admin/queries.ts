@@ -208,8 +208,9 @@ export interface CountryRow {
 
 /** Real installs seen in the last 30 days, by the country their pings came
  *  from, with how many of them were seen in the last eight days and today. Installs
- *  that have not pinged since the country was first recorded are `?`. */
-export async function countries(env: Env): Promise<CountryRow[]> {
+ *  that have not pinged since the country was first recorded are `?`.
+ *  `since` 0 counts every install still kept. */
+export async function countries(env: Env, since = now() - 30 * DAY): Promise<CountryRow[]> {
   const t = now();
   const { results } = await env.DB.prepare(
     `SELECT COALESCE(country, '?') AS country, COUNT(*) AS n,
@@ -219,7 +220,7 @@ export async function countries(env: Env): Promise<CountryRow[]> {
       GROUP BY COALESCE(country, '?')
       ORDER BY n DESC, country`,
   )
-    .bind(t - 30 * DAY, t - 8 * DAY, startOfToday(), null, null, null, null, null, await mineInstalls(env))
+    .bind(since, t - 8 * DAY, startOfToday(), null, null, null, null, null, await mineInstalls(env))
     .all<CountryRow>();
   return results ?? [];
 }

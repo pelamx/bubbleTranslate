@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker, { forgetOld } from "../src/index";
 import { findAlerts, sendAlerts } from "../src/alerts";
-import { churn } from "../src/admin/growth";
+import { activation, churn } from "../src/admin/growth";
 import { issueLicence } from "../src/licences";
 
 const withPassword = { ...env, ADMIN_PASSWORD: "letmein" };
@@ -261,4 +261,20 @@ it("forgets silent installs and stale unpaid orders once a day, and keeps the re
   expect(installs.results.map((r) => r.install)).toEqual(["new"]);
   const orders = await env.DB.prepare("SELECT ref FROM orders ORDER BY ref").all<any>();
   expect(orders.results.map((r) => r.ref)).toEqual(["fresh", "sold"]);
+});
+
+it("follows a new install from first launch to its first translation, box and whole screen", async () => {
+  const before = await activation(env);
+  const metric = (feature: string, outcome: string) => ({ day: today(), app: "0.4.25", feature, outcome, count: 1 });
+  await ping("a".repeat(32), {
+    metrics: [metric("selection", "ok"), metric("ocr_box", "attempt"), metric("ocr_page", "ok")],
+  });
+  const after = await activation(env);
+  expect(after!.launched - before!.launched).toBe(1);
+  expect(after!.reporting - before!.reporting).toBe(1);
+  expect(after!.translated - before!.translated).toBe(1);
+  // An attempt is not a success.
+  expect(after!.box - before!.box).toBe(0);
+  expect(after!.page - before!.page).toBe(1);
+  expect(after!.weekly - before!.weekly).toBe(1);
 });
