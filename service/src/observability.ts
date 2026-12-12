@@ -3,7 +3,7 @@ import { escapeHtml } from "./pages";
 import { mineInstalls } from "./admin/queries";
 
 const FEATURES = new Set(["app", "manual", "selection", "clipboard", "ocr_box", "ocr_page", "retranslate", "speech", "copy"]);
-const OUTCOMES = new Set(["started", "panic", "capture_not_ready", "monitor_failed", "attempt", "capped", "ok", "echoed", "translation_failed", "capture_empty", "cancelled_or_unavailable", "capture_failed", "ocr_empty", "no_translated_blocks", "filtered", "renderer_failed", "used", "start_failed", "partial", "rate_limited", "network_failed", "bad_response", "provider_unavailable", "http_failed"]);
+const OUTCOMES = new Set(["started", "panic", "capture_not_ready", "capture_ready", "monitor_failed", "attempt", "capped", "ok", "echoed", "translation_failed", "capture_empty", "cancelled_or_unavailable", "capture_failed", "ocr_empty", "no_translated_blocks", "filtered", "renderer_failed", "used", "start_failed", "partial", "rate_limited", "network_failed", "bad_response", "provider_unavailable", "http_failed"]);
 
 /** Cumulative daily snapshots: an old, duplicate or reordered delivery cannot add usage. */
 export async function recordMetrics(env: Env, install: string, os: string, channel: string, input: unknown, t: number): Promise<boolean> {
@@ -123,7 +123,7 @@ export async function observabilityCard(env: Env): Promise<string> {
   try {
     const mine = await mineInstalls(env);
     const since = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
-    const [usage, errors, activation, configs, repeat, installs] = await Promise.all([
+    const [usage, errors, activation, configs, repeat, installs, selection, permission] = await Promise.all([
       env.DB.prepare(`SELECT feature, outcome, SUM(count) AS n, COUNT(DISTINCT install) AS people
         FROM feature_metrics WHERE day >= ? AND feature <> 'app'
         AND install NOT IN (SELECT install FROM ignored_installs)
@@ -153,6 +153,19 @@ export async function observabilityCard(env: Env): Promise<string> {
         WHERE m.day >= ? AND m.install NOT IN (SELECT install FROM ignored_installs)
         AND m.install NOT IN (SELECT value FROM json_each(?))
         GROUP BY m.install ORDER BY successful DESC LIMIT 50`).bind(since, mine).all<any>(),
+      // A selection read through the clipboard reports its result as "clipboard", not "selection".
+      env.DB.prepare(`SELECT SUM(CASE WHEN feature = 'selection' AND outcome = 'attempt' THEN count ELSE 0 END) AS gestures,
+        SUM(CASE WHEN feature = 'selection' AND outcome = 'capture_empty' THEN count ELSE 0 END) AS empty,
+        SUM(CASE WHEN feature IN ('selection','clipboard') AND outcome = 'ok' THEN count ELSE 0 END) AS translated
+        FROM feature_metrics WHERE day >= ?
+        AND install NOT IN (SELECT install FROM ignored_installs)
+        AND install NOT IN (SELECT value FROM json_each(?))`).bind(since, mine).first<{gestures:number; empty:number; translated:number}>(),
+      env.DB.prepare(`SELECT COUNT(*) AS blocked, SUM(granted) AS granted FROM (
+        SELECT install, MAX(outcome = 'capture_ready') AS granted FROM feature_metrics
+        WHERE day >= ? AND feature = 'app' AND outcome IN ('capture_not_ready','capture_ready')
+        AND install NOT IN (SELECT install FROM ignored_installs)
+        AND install NOT IN (SELECT value FROM json_each(?))
+        GROUP BY install HAVING MAX(outcome = 'capture_not_ready') = 1)`).bind(since, mine).first<{blocked:number; granted:number}>(),
     ]);
     const e = escapeHtml;
     const rows = usage.results.map(r => `<tr><td>${e(r.feature)}</td><td>${e(r.outcome)}</td><td>${r.n}</td><td>${r.people}</td></tr>`).join("");
@@ -161,6 +174,8 @@ export async function observabilityCard(env: Env): Promise<string> {
     const failures = errors.results.map(r => `<tr><td>${e(r.app)} / ${e(r.os)}</td><td>${e(r.feature)} / ${e(r.outcome)}</td><td>${r.n}</td><td>${r.people}</td></tr>`).join("");
     return `<section class="card" id="feature-analytics"><p class="label">Feature analytics, last 30 days</p>
       <p>${activation?.successful ?? 0} of ${activation?.active ?? 0} reporting installs completed a translation. Counts exclude echoed text. Older clients do not report these metrics.</p>
+      <p>Selection: ${selection?.gestures ?? 0} gestures, ${selection?.empty ?? 0} found no selected text, ${selection?.translated ?? 0} translated (read directly or through the clipboard). Newer Windows copies leave out drags and double-clicks that began off text.</p>
+      <p>Permission: ${permission?.blocked ?? 0} installs started unable to read selections; ${permission?.granted ?? 0} of them could later. Copies older than the one that reports it count as never.</p>
       <div class="scroll"><table><tr><th>Feature</th><th>Outcome</th><th>Count</th><th>Users</th></tr>${rows || '<tr><td colspan="4">Nothing reported yet.</td></tr>'}</table></div>
       <p class="sub">Repeat use: successful translations on at least two separate days in this window; this is not a cohort retention rate.</p>
       <div class="scroll"><table><tr><th>Feature</th><th>Successful users</th><th>Used on 2+ days</th></tr>${repeats}</table></div>
