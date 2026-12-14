@@ -13,7 +13,7 @@ Where a change only affects one system, the entry says so. macOS, Windows and
 Linux are released separately, so a version number can appear on one of them
 days before the others.
 
-## Unreleased
+## 0.4.26 — 2026-12-14
 
 **Translating the whole screen with Claude is faster.** With an Anthropic key in
 Settings, Cmd+Shift+F (Ctrl+Shift+F on Windows and Linux) sent the whole screen
@@ -38,12 +38,33 @@ replace a picture you had copied. It now does it only when the drag starts
 where the pointer shows there could be text, so windows, files, links and
 scroll bars are left alone.
 
-## 0.4.25 — 2026-11-09
-
 **Notes from us are easier to see and arrive sooner.** The message at the top
 of the main window — news about a new pelamx app, an offer, or a reminder to
 update — is now larger and in gold, so it does not read like the rest of the
 settings, and a new one shows up within a minute instead of five.
+## 0.4.25 — 2026-12-07
+
+**The bubble no longer comes up with a titlebar and a blurred frame around it
+on Omarchy 4.6 (Linux).** Omarchy 4.6 puts a titlebar on every floating window
+and blurs whatever shows through a window's see-through edges, and the bubble
+got both: a bar with window buttons on top, and a dark, blurred rectangle
+around its rounded corners. The bubble now asks Hyprland to leave it bare, and
+asks again whenever Hyprland reloads its settings — after a theme change, for
+instance — so it stays that way.
+
+**Pro in bubbleTranslate and deskMonk with one subscription.** Pelamx All
+Access is a new way to pay: one card subscription on hub.pelamx.com unlocks
+Pro in both apps. Your Pelamx ID there shows both licence keys, your invoices
+and the renewal date, and cancelling or renewing it moves both apps at once.
+Nothing changes in the app: the key you get is an ordinary bubbleTranslate
+key, pasted in the same place.
+
+**Pro is now $2.67 a month or $21.89 a year before tax.** Where your country
+charges VAT or sales tax on a purchase, it is now added on top at checkout
+instead of being taken out of the price, so the price the app and the website
+quote is the same everywhere. The yearly plan works out to more than three
+months free. The checkout shows the exact total for your country before you
+pay.
 
 ## 0.4.24 — 2026-11-06
 

@@ -62,6 +62,10 @@ export interface Env {
   PARTNER_BT_SECRET?: string;
   PELAMX_BASE?: string;
 
+  // -- Pelamx All Access (hub.pelamx.com) -----------------------------------
+  /** Signs the Hub's call to /v1/hub/entitlement; the Hub's FULFIL_SECRET_BUBBLETRANSLATE. Unset = refused. */
+  HUB_SECRET?: string;
+
   // -- Delivering the key ----------------------------------------------------
   /** Optional. Without it the key is shown on the success page and logged,
    *  which is enough to buy and use the app but leaves the customer nothing
@@ -130,14 +134,14 @@ export const TERM_SECONDS: Record<Cycle, number> = {
   yearly: 366 * 86_400,
 };
 
-/** The product's price in whole US dollars, and the one place it is written.
+/** The product's price in US dollars, and the one place it is written.
  *  Everything that needs a price derives from this: the display strings below,
  *  the value reported to the ad networks (`ads.ts`) and the revenue in the
  *  weekly report (`report.ts`). Those last two are money figures that nobody
  *  eyeballs week to week, so a second hardcoded copy would drift silently. */
 export const USD_AMOUNT: Record<Cycle, number> = {
-  monthly: 2,
-  yearly: 20,
+  monthly: 2.67,
+  yearly: 21.89,
 };
 
 /** The display prices. These are the product's prices, and they are also what

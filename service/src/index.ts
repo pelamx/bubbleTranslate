@@ -48,6 +48,8 @@ import {
   orderByRef,
   refusalFor,
   sweepRevealedKeys,
+  GRACE_SECONDS,
+  newLicenceKey,
 } from "./licences";
 import { handleAdmin } from "./admin";
 import { freeDailyTranslations, recordMetrics, remoteSettings } from "./observability";
@@ -79,7 +81,7 @@ import {
 import { isLang, pickLang, t, withLang } from "./i18n";
 import { SITE, type PageContext, accountPage, buyPage, donePage } from "./pages";
 import { findPlxPayment, formatPlx, plxConfigured, plxPayUrl, plxQuote } from "./plx";
-import { keys, now, open } from "./tokens";
+import { constantTimeEqual, hmacSha256, keys, now, open, sha256Hex, toHex } from "./tokens";
 
 // -- replies -----------------------------------------------------------------
 
@@ -711,7 +713,7 @@ async function checkoutPaddle(env: Env, request: Request): Promise<Response> {
     email: email || null,
     // Paddle prices the transaction itself, in the buyer's own currency. The
     // dollar price is recorded for reconciliation, not to charge against.
-    amount: USD_AMOUNT[cycle] * 100,
+    amount: Math.round(USD_AMOUNT[cycle] * 100),
     currency: "USD",
     src: buySource(body.src),
   });
@@ -796,6 +798,91 @@ async function plxBalanceCallback(env: Env, request: Request): Promise<Response>
   // A retry after a successful issue: the order row still holds the key for its reveal window.
   const row: any = await env.DB.prepare("SELECT licence_key FROM orders WHERE ref = ?").bind(p.order).first();
   return json({ licence_key: row?.licence_key ?? null, already: true });
+}
+
+/** Pelamx All Access, sold and billed on hub.pelamx.com (pelamx-hub/HUB-INTEGRATION.md). One licence per Hub
+ *  customer, `hub_<their Hub id>`, whose end the Hub sets as an absolute time: later on a renewal, earlier on a
+ *  cancellation or refund. So a repeated call changes nothing, and the Hub may retry freely. The key is answered only
+ *  by the call that created the licence (only its hash is kept); the Hub stores it. */
+async function hubEntitlement(env: Env, request: Request): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  const raw = await request.text();
+  if (!env.HUB_SECRET || raw.length > 2048 || !(await hubSignatureOk(env.HUB_SECRET, request.headers.get("x-hub-signature") ?? "", raw))) {
+    return json({ error: "Bad signature." }, 401);
+  }
+  let p: any;
+  try {
+    p = JSON.parse(raw);
+  } catch {
+    return json({ error: "Bad payload." }, 400);
+  }
+  const user = typeof p?.hub_user === "string" && /^[0-9a-f-]{36}$/.test(p.hub_user) ? p.hub_user : null;
+  if (!user || !Number.isSafeInteger(p?.until) || p.until < 0 || !Array.isArray(p?.entitlements) || !p.entitlements.includes("pro")) {
+    return json({ error: "Bad payload." }, 400);
+  }
+  const until: number = p.until;
+  const live = until > now();
+  // The Hub's `until` already carries its own grace. An end in the past is moved back by ours as well, so a
+  // cancelled or refunded All Access stops at once instead of running three more days.
+  const expiresAt = live ? until : until - GRACE_SECONDS;
+  const renews = new Date(expiresAt * 1000).toISOString().slice(0, 10);
+  const email = typeof p.email === "string" ? p.email.slice(0, 254).toLowerCase() : null;
+  const id = `hub_${user}`;
+  const key = newLicenceKey();
+  // OR IGNORE: two calls at once for a new customer make one licence; the one that made it answers the key.
+  const made = await env.DB.prepare(
+    `INSERT OR IGNORE INTO licences
+       (id, key_hash, plan, cycle, translation_limit, status, seat_limit, expires_at, renews_at, email, provider, provider_ref, created_at)
+     VALUES (?, ?, 'pro', 'all-access', NULL, ?, ?, ?, ?, ?, 'hub', ?, ?)`,
+  )
+    .bind(id, await sha256Hex(key), live ? "active" : "cancelled", DEFAULT_SEATS, expiresAt, renews, email, user, now())
+    .run();
+  if ((made.meta?.changes ?? 0) > 0) return json({ licence_key: key, expires_at: until });
+  await env.DB.prepare("UPDATE licences SET expires_at = ?, renews_at = ?, status = ?, email = COALESCE(?, email) WHERE id = ? AND provider = 'hub'")
+    .bind(expiresAt, renews, live ? "active" : "cancelled", email, id)
+    .run();
+  return json({ expires_at: until });
+}
+
+/** The licences bought here (not through the Hub) with an email address, so the Hub can show them in the Pelamx ID
+ *  that verified that address. Never a key: only the hash is kept anyway. */
+async function hubLicences(env: Env, request: Request): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  const raw = await request.text();
+  if (!env.HUB_SECRET || raw.length > 1024 || !(await hubSignatureOk(env.HUB_SECRET, request.headers.get("x-hub-signature") ?? "", raw))) {
+    return json({ error: "Bad signature." }, 401);
+  }
+  let email = "";
+  try {
+    email = String(JSON.parse(raw)?.email ?? "").trim().toLowerCase();
+  } catch {}
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Bad payload." }, 400);
+  const { results } = await env.DB.prepare(
+    `SELECT l.id, l.provider, l.cycle, l.status, l.expires_at, l.created_at,
+            (SELECT COUNT(*) FROM seats s WHERE s.licence_id = l.id) AS devices
+       FROM licences l WHERE lower(l.email) = ? AND l.provider != 'hub' ORDER BY l.created_at DESC LIMIT 50`,
+  )
+    .bind(email)
+    .all<{ id: string; provider: string; cycle: string; status: string; expires_at: number; created_at: number; devices: number }>();
+  return json({
+    licences: results.map((l) => ({
+      id: l.id,
+      // paddle: card; plx: the PLX token; pelamx: a pelamx.com PLX balance; manual: issued by hand.
+      paid_with: l.provider,
+      cycle: l.cycle,
+      status: l.status,
+      expires_at: l.expires_at,
+      created_at: l.created_at,
+      devices: l.devices,
+    })),
+  });
+}
+
+/** `x-hub-signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "t.body")>`, at most five minutes from now. */
+export async function hubSignatureOk(secret: string, header: string, raw: string): Promise<boolean> {
+  const parts = Object.fromEntries(header.split(",").map((s) => s.trim().split("=")));
+  if (!/^\d+$/.test(parts.t ?? "") || Math.abs(now() - Number(parts.t)) > 300) return false;
+  return constantTimeEqual(toHex(await hmacSha256(secret, `${parts.t}.${raw}`)), parts.v1 ?? "");
 }
 
 /** A PLX order, quoted in PLX at the configured rate and fixed at that amount:
@@ -1473,6 +1560,10 @@ async function route(request: Request, env: Env): Promise<Response> {
         return await checkoutDayPass(env, request);
       case "/v1/plx-balance/callback":
         return await plxBalanceCallback(env, request);
+      case "/v1/hub/entitlement":
+        return await hubEntitlement(env, request);
+      case "/v1/hub/licences":
+        return await hubLicences(env, request);
       case "/account":
         return await account(env, request, url);
       case "/account/portal":

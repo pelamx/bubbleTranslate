@@ -116,8 +116,8 @@ it("counts monthly recurring revenue from licences set to renew", async () => {
   await issueLicence(env, { provider: "paddle", cycle: "monthly", email: "m@example.com" });
   await issueLicence(env, { provider: "paddle", cycle: "yearly", email: "y@example.com" });
   const html = await (await get("/admin")).text();
-  // $2 + $20/12
-  expect(html).toContain("$3.67");
+  // $2.67 + $21.89/12
+  expect(html).toContain("$4.49");
 });
 
 /** The operator's own machines are kept out of every count on purpose, which

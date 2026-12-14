@@ -296,7 +296,7 @@ fail silently, it does not stop responding to the gesture, and it does not hide
 the one control that solves the problem it is describing.
 
 **Pro** removes the limit: unlimited translations on up to three machines,
-$2/month or $20/year. Billing goes through Paddle, which is the merchant of
+$2.67/month or $21.89/year. Billing goes through Paddle, which is the merchant of
 record, so it is charged in your own currency with local tax included.
 
 What counts against the day is deliberately narrow, because three is a small

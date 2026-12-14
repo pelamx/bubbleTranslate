@@ -26,7 +26,7 @@ interface Sales {
   monthly: number;
   yearly: number;
   count: number;
-  revenue: number; // USD, whole dollars at list price
+  revenue: number; // USD at list price
 }
 
 interface Metrics {
@@ -83,7 +83,7 @@ export async function gather(env: Env, now: number): Promise<Metrics> {
     if (r.cycle === "yearly") activeYearly = r.n;
     else activeMonthly = r.n;
   }
-  // A yearly licence is $20/12 of recurring monthly revenue; a monthly is $2.
+  // A yearly licence is $21.89/12 of recurring monthly revenue; a monthly is $2.67.
   const mrr = activeMonthly * USD_AMOUNT.monthly + activeYearly * (USD_AMOUNT.yearly / 12);
 
   // "Last week" is eight days, not seven: a once-a-day ping from an app that

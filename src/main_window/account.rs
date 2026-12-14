@@ -283,10 +283,11 @@ pub(super) fn account(
             }
             ui.label(
                 egui::RichText::new(format!(
-                    "{} {} {} — {}",
+                    "{} {} {} ({}) — {}",
                     license::PRICE_MONTHLY,
                     t("or", "ya da", "o"),
                     license::PRICE_YEARLY,
+                    license::vat_excluded(),
                     t(
                         "unlimited translations, three devices.",
                         "sınırsız çeviri, üç cihaz.",

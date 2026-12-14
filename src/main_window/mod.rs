@@ -806,7 +806,7 @@ fn translate_box(ui: &mut egui::Ui, state: &mut MainState, cfg: &Config) {
         );
         ui.label(
             egui::RichText::new(format!(
-                "{} {} {} {}.",
+                "{} {} {} {}, {}.",
                 t(
                     "They come back at midnight. Pro removes the limit —",
                     "Gece yarısı yenilenir. Pro sınırı kaldırır —",
@@ -815,6 +815,7 @@ fn translate_box(ui: &mut egui::Ui, state: &mut MainState, cfg: &Config) {
                 license::PRICE_MONTHLY,
                 t("or", "ya da", "o"),
                 license::PRICE_YEARLY,
+                license::vat_excluded(),
             ))
             .size(11.5)
             .color(TEXT_MUTED),
