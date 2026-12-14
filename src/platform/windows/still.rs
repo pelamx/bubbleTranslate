@@ -21,19 +21,20 @@
 //! one call, and needs no renderer, no context and no frame loop.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, PAINTSTRUCT,
-    SetDIBitsToDevice, UpdateWindow,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, InvalidateRect,
+    PAINTSTRUCT, SetDIBitsToDevice, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, IDC_ARROW,
-    KillTimer, LoadCursorW, MSG, RegisterClassW, SW_SHOW, SetForegroundWindow, SetTimer,
-    ShowWindow, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW,
+    KillTimer, LoadCursorW, MSG, PostMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow,
+    SetTimer, ShowWindow, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
+    WNDCLASSW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
@@ -49,6 +50,10 @@ static PICTURE: Mutex<Option<Frame>> = Mutex::new(None);
 
 /// Set by the key or the click that puts the picture away.
 static FINISHED: AtomicBool = AtomicBool::new(false);
+
+/// The window while it is up, so another thread can have it repainted or put
+/// away. Zero when there is none.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// How long the picture stays up when nothing puts it away, in milliseconds.
 ///
@@ -131,6 +136,7 @@ pub fn show(picture: Frame, at: (i32, i32)) {
         }
     };
 
+    WINDOW.store(window.0 as isize, Ordering::SeqCst);
     // SAFETY: the window exists until it is destroyed below.
     unsafe {
         let _ = ShowWindow(window, SW_SHOW);
@@ -141,6 +147,7 @@ pub fn show(picture: Frame, at: (i32, i32)) {
 
     pump();
 
+    WINDOW.store(0, Ordering::SeqCst);
     // SAFETY: the window and the timer both exist here, and neither is touched
     // again afterwards.
     unsafe {
@@ -149,6 +156,36 @@ pub fn show(picture: Frame, at: (i32, i32)) {
     }
     if let Ok(mut slot) = PICTURE.lock() {
         *slot = None;
+    }
+}
+
+/// Puts `picture` in place of the one that is up, from any thread. Nothing
+/// once it has been put away.
+pub fn replace(picture: Frame) {
+    let Ok(mut slot) = PICTURE.lock() else {
+        return;
+    };
+    if slot.is_none() {
+        return;
+    }
+    *slot = Some(picture);
+    drop(slot);
+    let window = WINDOW.load(Ordering::SeqCst);
+    if window != 0 {
+        // SAFETY: invalidating asks the window's own thread for a WM_PAINT,
+        // which any thread may do; a window destroyed in between only makes
+        // the call fail.
+        let _ = unsafe { InvalidateRect(Some(HWND(window as *mut _)), None, false) };
+    }
+}
+
+/// Puts the picture away from any thread, as a key or a click would.
+pub fn close() {
+    FINISHED.store(true, Ordering::SeqCst);
+    let window = WINDOW.load(Ordering::SeqCst);
+    if window != 0 {
+        // SAFETY: an empty message, only to wake the loop so it sees FINISHED.
+        let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_NULL, WPARAM(0), LPARAM(0)) };
     }
 }
 

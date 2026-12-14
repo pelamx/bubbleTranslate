@@ -567,30 +567,40 @@ pub fn read_page(shot: &PageShot) -> Vec<crate::page::Block> {
 
 /// Paints the translations over the photograph and shows it in place of the
 /// screen until a key or a click puts it away. Blocks until then.
-pub fn show_page(shot: PageShot, translated: &[(crate::page::Block, String)], note: Option<&str>) {
-    let PageShot(mut shot) = shot;
+pub fn show_page(shot: PageShot, updates: std::sync::mpsc::Receiver<crate::platform::PageUpdate>) {
+    let PageShot(shot) = shot;
     let scale = shot.scale() as f32;
+    let placement = shot.placement;
     // With tracing on, the screen before and after, so a page that came out
     // wrong can be looked at rather than described.
     if crate::trace::enabled() {
         keep_picture(&shot.frame, "bubbleTranslate-page-before.png");
     }
-    let fonts = crate::page::fonts();
-    let mut canvas = crate::page::Canvas {
-        width: shot.frame.width,
-        height: shot.frame.height,
-        bgrx: &mut shot.frame.bgrx,
-    };
-    let started = std::time::Instant::now();
-    canvas.draw_page(fonts, translated);
-    crate::trace!("page      painted in {:?}", started.elapsed());
-    if let Some(note) = note {
+    let frame = shot.frame;
+    let paint = move |translated: &[(crate::page::Block, String)], note: &str| {
+        let mut copy = frame.clone();
+        let fonts = crate::page::fonts();
+        let mut canvas = crate::page::Canvas {
+            width: copy.width,
+            height: copy.height,
+            bgrx: &mut copy.bgrx,
+        };
+        let started = std::time::Instant::now();
+        canvas.draw_page(fonts, translated);
+        crate::trace!("page      painted {} in {:?}", translated.len(), started.elapsed());
         canvas.note(fonts, note, scale);
-    }
-    if crate::trace::enabled() {
-        keep_picture(&shot.frame, "bubbleTranslate-page-after.png");
-    }
-    overlay::show(&shot.frame, shot.placement);
+        if crate::trace::enabled() {
+            keep_picture(&copy, "bubbleTranslate-page-after.png");
+        }
+        copy
+    };
+    crate::platform::run_page(
+        updates,
+        paint,
+        |first| overlay::show(&first, placement),
+        overlay::replace,
+        overlay::close,
+    );
 }
 
 /// Writes `frame` as a PNG in the user's runtime directory, for tracing.

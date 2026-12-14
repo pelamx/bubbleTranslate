@@ -233,7 +233,11 @@ fn main() -> eframe::Result<()> {
     // this is what pops the permission dialog, at most once, and on Linux it
     // is where the compositor's protocols are probed.
     let readiness = capture::readiness();
-    if !readiness.ok {
+    // Recorded alongside capture_not_ready so the two together say how many
+    // installs that started without the permission went on to have it.
+    if readiness.ok {
+        telemetry::record("app", "capture_ready");
+    } else {
         telemetry::record("app", "capture_not_ready");
         eprintln!("bubbleTranslate: {}", readiness.detail);
         // Open the page rather than leave the sentence to be followed. The
@@ -384,6 +388,7 @@ fn main() -> eframe::Result<()> {
                     let _ = requests.send(Request::Hotkey(crate::platform::Trigger {
                         at: crate::platform::cursor_position(),
                         clipboard_before: None,
+                        on_text: true,
                     }));
                 }) {
                     crate::trace!("ipc: not listening for the hotkey — {err}");

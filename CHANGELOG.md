@@ -15,6 +15,31 @@ days before the others.
 
 ## Unreleased
 
+**Translating the whole screen with Claude is faster.** With an Anthropic key in
+Settings, Cmd+Shift+F (Ctrl+Shift+F on Windows and Linux) sent the whole screen
+to Claude as one request and waited for all of it to be written; a screen full
+of text took about ten seconds. It now goes as several requests at once, and
+the same screen comes back in five or six. Each one still shows Claude the
+whole screen, so translations keep their context. Without a key nothing
+changes.
+
+**The translated screen comes up at once and fills in as it goes.** After
+Cmd+Shift+F (Ctrl+Shift+F on Windows and Linux) nothing happened on screen
+until every paragraph was translated, so a busy screen looked as if the key
+had not worked. Now the screen is up within a second with "Translating…" along
+the bottom, and each paragraph changes to its translation as soon as it
+arrives. A key or a click still puts it away at any moment.
+
+**Dragging windows and files no longer sets off a hidden copy (Windows).** To
+read text from programs that do not share it any other way, bubbleTranslate
+presses Ctrl+C for you after a drag or a double-click. It did that after every
+one — moving a window, dragging icons, double-clicking a file — which could
+replace a picture you had copied. It now does it only when the drag starts
+where the pointer shows there could be text, so windows, files, links and
+scroll bars are left alone.
+
+## 0.4.25 — 2026-11-09
+
 **Notes from us are easier to see and arrive sooner.** The message at the top
 of the main window — news about a new pelamx app, an offer, or a reminder to
 update — is now larger and in gold, so it does not read like the rest of the

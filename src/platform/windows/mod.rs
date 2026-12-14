@@ -345,24 +345,33 @@ pub fn read_page(shot: &PageShot) -> Vec<crate::page::Block> {
 
 /// Paints the translations over the photograph and shows it in place of the
 /// screen until a key or a click puts it away. Blocks until then.
-pub fn show_page(
-    mut shot: PageShot,
-    translated: &[(crate::page::Block, String)],
-    note: Option<&str>,
-) {
-    let fonts = crate::page::fonts();
-    let mut canvas = crate::page::Canvas {
-        width: shot.frame.width,
-        height: shot.frame.height,
-        bgrx: &mut shot.frame.bgrx,
+pub fn show_page(shot: PageShot, updates: std::sync::mpsc::Receiver<crate::platform::PageUpdate>) {
+    let PageShot { frame, at, scale } = shot;
+    let paint = move |translated: &[(crate::page::Block, String)], note: &str| {
+        let mut copy = ocr::Frame {
+            width: frame.width,
+            height: frame.height,
+            bgrx: frame.bgrx.clone(),
+        };
+        let fonts = crate::page::fonts();
+        let mut canvas = crate::page::Canvas {
+            width: copy.width,
+            height: copy.height,
+            bgrx: &mut copy.bgrx,
+        };
+        let started = std::time::Instant::now();
+        canvas.draw_page(fonts, translated);
+        crate::trace!("page      painted {} in {:?}", translated.len(), started.elapsed());
+        canvas.note(fonts, note, scale);
+        copy
     };
-    let started = std::time::Instant::now();
-    canvas.draw_page(fonts, translated);
-    crate::trace!("page      painted in {:?}", started.elapsed());
-    if let Some(note) = note {
-        canvas.note(fonts, note, shot.scale);
-    }
-    still::show(shot.frame, shot.at);
+    crate::platform::run_page(
+        updates,
+        paint,
+        |first| still::show(first, at),
+        still::replace,
+        still::close,
+    );
 }
 
 /// How many physical pixels make one of the toolkit's points on the display a

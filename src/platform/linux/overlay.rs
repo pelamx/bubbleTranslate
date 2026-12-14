@@ -23,6 +23,8 @@
 //! Like the Windows overlay, this blocks the thread it runs on until the drag
 //! ends. The caller is the engine's worker, not the interface.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use x11rb::connection::{Connection, RequestConnection as _};
@@ -92,8 +94,38 @@ pub fn select(still: &Frame, placement: Placement) -> Option<Selection> {
 /// Shows `picture` in place of the screen until a key or a click puts it
 /// away: the translated screen, which is looked at rather than drawn on.
 pub fn show(picture: &Frame, placement: Placement) {
+    *NEWER.lock().unwrap() = None;
+    VIEWING.store(true, Ordering::SeqCst);
     if let Err(err) = run(picture, placement, Mode::View) {
         crate::trace!("overlay   {err}");
+    }
+    VIEWING.store(false, Ordering::SeqCst);
+    *NEWER.lock().unwrap() = None;
+    CLOSE.store(false, Ordering::SeqCst);
+}
+
+/// Whether a picture is up to be looked at, so one sent after it is put away
+/// is dropped rather than kept for the next.
+static VIEWING: AtomicBool = AtomicBool::new(false);
+
+/// A newer picture for the one that is up, picked up by its loop.
+static NEWER: Mutex<Option<Frame>> = Mutex::new(None);
+
+/// Set to put the picture away from another thread.
+static CLOSE: AtomicBool = AtomicBool::new(false);
+
+/// Puts `picture` in place of the one that is up, from any thread. Nothing
+/// once it has been put away.
+pub fn replace(picture: Frame) {
+    if VIEWING.load(Ordering::SeqCst) {
+        *NEWER.lock().unwrap() = Some(picture);
+    }
+}
+
+/// Puts the picture away from any thread, as a key or a click would.
+pub fn close() {
+    if VIEWING.load(Ordering::SeqCst) {
+        CLOSE.store(true, Ordering::SeqCst);
     }
 }
 
@@ -119,6 +151,8 @@ struct Overlay<'a> {
     gc: u32,
     depth: u8,
     still: &'a Frame,
+    /// A picture that has since replaced `still`; see [`replace`].
+    newer: Option<Frame>,
     /// The X11 root's size when the still is the whole desktop, so the part
     /// under the window can be found; `None` when the still is exactly what
     /// the window covers.
@@ -217,6 +251,7 @@ fn run(still: &Frame, placement: Placement, mode: Mode) -> Result<Option<Selecti
         gc,
         depth,
         still,
+        newer: None,
         desktop,
         placed: None,
         size: (0, 0),
@@ -243,6 +278,11 @@ fn run(still: &Frame, placement: Placement, mode: Mode) -> Result<Option<Selecti
 }
 
 impl Overlay<'_> {
+    /// What the window shows: the newest picture it has been given.
+    fn picture(&self) -> &Frame {
+        self.newer.as_ref().unwrap_or(self.still)
+    }
+
     /// Makes the two pictures the window is painted from, at its size and
     /// for where it is.
     fn prepare(&mut self, size: (u16, u16)) -> Result<(), String> {
@@ -265,12 +305,12 @@ impl Overlay<'_> {
             return Ok(());
         }
         self.shown = match self.desktop {
-            Some(root) => part_under(self.still, root, size, position),
-            None => (0, 0, self.still.width, self.still.height),
+            Some(root) => part_under(self.picture(), root, size, position),
+            None => (0, 0, self.picture().width, self.picture().height),
         };
         self.free_pixmaps();
         let (x, y, w, h) = self.shown;
-        let view = self.still.crop(x, y, w, h);
+        let view = self.picture().crop(x, y, w, h);
         let fitted = view.resized(u32::from(size.0), u32::from(size.1));
         // A picture to look at is shown as it is: its "dimmed" copy is the
         // same picture, so everything that repaints from it shows it whole.
@@ -447,6 +487,17 @@ impl Overlay<'_> {
             if started.elapsed() > VIEW_PATIENCE {
                 crate::trace!("overlay   left up too long; putting it away");
                 return Ok(());
+            }
+            if CLOSE.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+            let newer = NEWER.lock().unwrap().take();
+            if let Some(newer) = newer {
+                // Uploaded again at the size the window already has.
+                self.newer = Some(newer);
+                self.placed = None;
+                self.prepare(self.size)?;
+                self.paint(None, None);
             }
             let Some(event) = self.conn.poll_for_event().map_err(|e| e.to_string())? else {
                 std::thread::sleep(Duration::from_millis(8));

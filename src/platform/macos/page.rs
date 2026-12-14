@@ -96,6 +96,11 @@ pub fn read_page(shot: &PageShot) -> Vec<Block> {
         crate::trace!("page      could not encode the screen to read it");
         return Vec::new();
     };
+    // For a screen that was read badly: the frame exactly as the reader got
+    // it, to run `reads_a_sample_screen` on afterwards.
+    if let Some(path) = std::env::var_os("BUBBLETRANSLATE_PAGE_DUMP") {
+        let _ = std::fs::write(path, &png);
+    }
     let source_lang = crate::config::Config::load().source_lang;
     let word_lines = super::ocr::recognize_words(&png, &source_lang, frame.width, frame.height);
     let lines = crate::page::lines_from_words(word_lines);
@@ -127,21 +132,27 @@ pub fn read_page(shot: &PageShot) -> Vec<Block> {
 
 /// Paints the translations onto the photographed screen and shows it in place
 /// of the screen, until a key or a click puts it away.
-pub fn show_page(shot: PageShot, translated: &[(Block, String)], note: Option<&str>) {
-    let PageShot { mut frame, scale } = shot;
-    let fonts = crate::page::fonts();
-    let mut canvas = crate::page::Canvas {
-        width: frame.width,
-        height: frame.height,
-        bgrx: &mut frame.bgrx,
-    };
-    let started = std::time::Instant::now();
-    canvas.draw_page(fonts, translated);
-    crate::trace!("page      painted in {:?}", started.elapsed());
-    if let Some(note) = note {
+pub fn show_page(shot: PageShot, updates: std::sync::mpsc::Receiver<crate::platform::PageUpdate>) {
+    let PageShot { frame, scale } = shot;
+    let paint = move |translated: &[(Block, String)], note: &str| {
+        let mut copy = Frame {
+            width: frame.width,
+            height: frame.height,
+            bgrx: frame.bgrx.clone(),
+        };
+        let fonts = crate::page::fonts();
+        let mut canvas = crate::page::Canvas {
+            width: copy.width,
+            height: copy.height,
+            bgrx: &mut copy.bgrx,
+        };
+        let started = std::time::Instant::now();
+        canvas.draw_page(fonts, translated);
+        crate::trace!("page      painted {} in {:?}", translated.len(), started.elapsed());
         canvas.note(fonts, note, scale as f32);
-    }
-    overlay::show(frame);
+        copy
+    };
+    crate::platform::run_page(updates, paint, overlay::show, overlay::replace, overlay::note_input);
 }
 
 /// Told by the event tap of a key or a click, so it can put a translated
@@ -237,10 +248,17 @@ mod overlay {
     /// screen is up and taken by the first key or click.
     static DISMISS: Mutex<Option<Sender<()>>> = Mutex::new(None);
 
+    /// The newest picture for the screen that is up, waiting for the main
+    /// thread. Left here rather than handed over directly so one that arrives
+    /// before the window exists is picked up when it is made.
+    static LATEST: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
     thread_local! {
         /// The window, held on the main thread that made it — the only thread
         /// that may touch it — so the dismissal can order it away again.
         static WINDOW: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
+        /// What the window shows, so a newer picture can be put in it.
+        static VIEW: RefCell<Option<Retained<NSImageView>>> = const { RefCell::new(None) };
     }
 
     /// Shows `frame` full-screen and blocks until a key or a click.
@@ -249,18 +267,45 @@ mod overlay {
     /// missed event must never wedge the worker — and with it every later
     /// screen translation — for the rest of the session.
     pub fn show(frame: Frame) {
-        let Some(png) = encode_png(&frame) else {
-            crate::trace!("page      could not encode the screen to show it");
-            return;
-        };
+        // Armed before anything slow, so a key, or a close from the engine,
+        // that comes while the picture is being encoded is not lost.
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         *DISMISS.lock().unwrap() = Some(tx);
+        *LATEST.lock().unwrap() = None;
+        let Some(png) = encode_png(&frame) else {
+            crate::trace!("page      could not encode the screen to show it");
+            *DISMISS.lock().unwrap() = None;
+            return;
+        };
 
-        dispatch2::DispatchQueue::main().exec_async(move || present(&png));
+        dispatch2::DispatchQueue::main().exec_async(move || present(png));
 
         let _ = rx.recv_timeout(std::time::Duration::from_secs(300));
         *DISMISS.lock().unwrap() = None;
+        *LATEST.lock().unwrap() = None;
         dispatch2::DispatchQueue::main().exec_async(dismiss_window);
+    }
+
+    /// Puts `frame` in place of the picture that is up. Nothing once it has
+    /// been put away.
+    pub fn replace(frame: Frame) {
+        if DISMISS.lock().unwrap().is_none() {
+            return;
+        }
+        let Some(png) = encode_png(&frame) else {
+            return;
+        };
+        *LATEST.lock().unwrap() = Some(png);
+        dispatch2::DispatchQueue::main().exec_async(|| {
+            VIEW.with(|slot| {
+                if let Some(view) = slot.borrow().as_ref()
+                    && let Some(png) = LATEST.lock().unwrap().take()
+                    && let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))
+                {
+                    view.setImage(Some(&image));
+                }
+            });
+        });
     }
 
     /// Wakes the worker, once, on the first key or click the tap sees while a
@@ -272,7 +317,7 @@ mod overlay {
     }
 
     /// Makes the window and brings it to the front. On the main thread.
-    fn present(png: &[u8]) {
+    fn present(png: Vec<u8>) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -281,7 +326,9 @@ mod overlay {
         };
         let frame_rect = screen.frame();
 
-        let data = NSData::with_bytes(png);
+        // A newer picture than the first may already be waiting.
+        let png = LATEST.lock().unwrap().take().unwrap_or(png);
+        let data = NSData::with_bytes(&png);
         let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
             crate::trace!("page      the screen picture would not load");
             return;
@@ -318,14 +365,77 @@ mod overlay {
         window.orderFrontRegardless();
 
         WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
+        VIEW.with(|slot| *slot.borrow_mut() = Some(view));
     }
 
     /// Orders the window away. On the main thread.
     fn dismiss_window() {
+        VIEW.with(|slot| *slot.borrow_mut() = None);
         WINDOW.with(|slot| {
             if let Some(window) = slot.borrow_mut().take() {
                 window.orderOut(None);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads the PNG named by `BUBBLETRANSLATE_PAGE_SAMPLE` the way Cmd+Shift+F
+    /// reads the screen and prints the paragraphs: the Mac's twin of the Linux
+    /// sample test, for a screen that was read badly. Run with
+    /// `BUBBLETRANSLATE_DEBUG=1` to see why each line was kept or left.
+    #[test]
+    #[ignore]
+    fn reads_a_sample_screen() {
+        for block in read_page(&sample_shot()) {
+            println!("PARAGRAPH {:?}", block.text);
+        }
+    }
+
+    /// Times Cmd+Shift+F's translation of the screen in
+    /// `BUBBLETRANSLATE_PAGE_SAMPLE` with the settings on this machine, so a
+    /// change to how a screen is sent can be measured. Spends the Anthropic
+    /// key in Settings, which is why it is never run on its own.
+    #[test]
+    #[ignore]
+    fn times_translating_a_sample_screen() {
+        let shot = sample_shot();
+        let cfg = crate::config::Config::load();
+        assert!(cfg.screen_goes_to_claude(), "needs an Anthropic key in Settings");
+        let texts: Vec<String> = read_page(&shot).into_iter().map(|b| b.text).collect();
+        let picture = page_picture(&shot);
+        let started = std::time::Instant::now();
+        let arrived = |batch: Vec<(usize, String)>| {
+            println!("ARRIVED {} paragraphs at {:?}", batch.len(), started.elapsed());
+        };
+        let translated = crate::translate::Translator::new()
+            .translate_many(&texts, picture.as_deref(), &cfg, &arrived)
+            .expect("the screen should translate");
+        println!(
+            "TRANSLATED {} of {} paragraphs, {} chars, in {:?}",
+            translated.iter().flatten().count(),
+            texts.len(),
+            texts.iter().map(|t| t.chars().count()).sum::<usize>(),
+            started.elapsed()
+        );
+    }
+
+    /// The PNG named by `BUBBLETRANSLATE_PAGE_SAMPLE`, as the capture hands it over.
+    fn sample_shot() -> PageShot {
+        let path = std::env::var("BUBBLETRANSLATE_PAGE_SAMPLE").expect("a PNG to read");
+        let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let channels = info.line_size / info.width as usize;
+        let bgrx = buf[..info.buffer_size()]
+            .chunks(channels)
+            .flat_map(|px| [px[2], px[1], px[0], 255])
+            .collect();
+        let frame = Frame { width: info.width, height: info.height, bgrx };
+        PageShot { frame, scale: 2.0 }
     }
 }

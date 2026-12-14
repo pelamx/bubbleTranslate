@@ -32,7 +32,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
+    CURSORINFO, CallNextHookEx, GetCursorInfo, GetCursorPos, GetMessageW, HHOOK, IDC_ARROW,
+    IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
     SetWindowsHookExW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_SYSKEYUP,
 };
@@ -155,6 +156,7 @@ struct Press {
     at: (f64, f64),
     clipboard: isize,
     keyed: bool,
+    on_text: bool,
 }
 
 /// The run of clicks in progress, for spotting a double or triple click that
@@ -370,6 +372,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 at,
                 clipboard: capture::clipboard_sequence(),
                 keyed: satisfied(),
+                on_text: pointer_over_text(),
             });
         }
         WM_LBUTTONUP => {
@@ -405,6 +408,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 fire(Trigger {
                     at: Some(at),
                     clipboard_before: press.map(|press| press.clipboard),
+                    on_text: press.is_none_or(|press| press.on_text),
                 });
             }
         }
@@ -412,6 +416,32 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     }
 
     unsafe { CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam) }
+}
+
+/// Whether the pointer's shape allows that it is over text.
+///
+/// Only the shapes Windows gives to things that are not text say no: the
+/// arrow (desktop, title bars, file lists, scroll bars), the hand on a link
+/// and the resize arrows. Anything else — the I-beam, or a viewer's own
+/// pointer — says yes, so an application that draws its own is read exactly
+/// as before. A comparison of handles, cheap enough for the hook.
+fn pointer_over_text() -> bool {
+    static NOT_TEXT: OnceLock<Vec<isize>> = OnceLock::new();
+    let not_text = NOT_TEXT.get_or_init(|| {
+        [IDC_ARROW, IDC_HAND, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENWSE]
+            .into_iter()
+            .filter_map(|id| unsafe { LoadCursorW(None, id) }.ok())
+            .map(|cursor| cursor.0 as isize)
+            .collect()
+    });
+    let mut info = CURSORINFO {
+        cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetCursorInfo(&mut info) }.is_err() {
+        return true;
+    }
+    !not_text.contains(&(info.hCursor.0 as isize))
 }
 
 fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -514,6 +544,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     // others never touched the clipboard, and offering a stale
                     // number would invite the capture to translate it.
                     clipboard_before: copied.then(|| CLIPBOARD_BEFORE_COPY.load(Ordering::Relaxed)),
+                    on_text: true,
                 });
             }
         }

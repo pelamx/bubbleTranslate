@@ -459,10 +459,21 @@ fn run(
                     crate::trace!("skip      auto-translate is off");
                     continue;
                 }
+                // A gesture that began on an arrow, a hand or a resize pointer
+                // moved a window, a file or a scroll bar. UI Automation is
+                // still asked, which touches nothing, but no Ctrl+C is pressed
+                // into it, and finding nothing is not a selection that failed:
+                // counted as one, it buried the real failures.
+                let capture = capture::selected_text(
+                    cfg.clipboard_fallback && trigger.on_text,
+                    trigger.clipboard_before,
+                );
+                if capture.is_none() && !trigger.on_text {
+                    crate::trace!("skip      began off text and nothing is selected");
+                    continue;
+                }
                 crate::telemetry::record("selection", "attempt");
-                let Some(capture) =
-                    capture::selected_text(cfg.clipboard_fallback, trigger.clipboard_before)
-                else {
+                let Some(capture) = capture else {
                     crate::telemetry::record("selection", "capture_empty");
                     crate::trace!("capture   nothing (AX empty, clipboard produced nothing)");
                     continue;
@@ -716,59 +727,89 @@ fn translate_page(
     } else {
         None
     };
-    let translated = match translator.translate_many(&texts, picture.as_deref(), cfg) {
-        Ok(translated) => translated,
-        Err(errors) => {
-            crate::telemetry::failed("ocr_page", &errors);
-            for (provider, err) in &errors {
-                crate::trace!("translate {} FAILED: {err}", provider.label());
-            }
-            let _ = ui.send(UiEvent::Failed { errors });
-            wake_ui();
-            return false;
-        }
-    };
-    crate::trace!(
-        "page      {} of {} paragraphs translated in {:?}",
-        translated.iter().flatten().count(),
-        texts.len(),
-        started.elapsed()
-    );
-    let pairs: Vec<_> = blocks
-        .into_iter()
-        .zip(translated)
-        .filter_map(|(block, text)| {
-            text.map(|text| {
-                let text = crate::page::match_case(&block.text, &text, &cfg.target_lang);
-                (block, text)
-            })
-        })
-        .filter(|(block, text)| {
-            let wrong = crate::page::wrong_script(&block.text, text, &cfg.target_lang);
-            if wrong {
-                crate::trace!("page      left as it is, came back in another script: {text:?}");
-            }
-            !wrong
-        })
-        .collect();
 
-    if pairs.is_empty() {
-        crate::telemetry::record("ocr_page", "no_translated_blocks");
-        let _ = ui.send(UiEvent::Unreadable { at });
-        wake_ui();
-        return false;
-    }
-    if pairs.len() < texts.len() {
-        crate::telemetry::record("ocr_page", "partial");
-    }
+    // The screen goes up now, still in its own language, and each request's
+    // translations are painted onto it as they come back: the first are in
+    // after a couple of seconds, where waiting for the slowest took five or
+    // more with nothing to look at.
+    let (updates, received) = std::sync::mpsc::channel();
+    let _ = updates.send(crate::platform::PageUpdate::Paint(Vec::new(), page_working_note()));
     let _ = ui.send(UiEvent::Dismiss);
     wake_ui();
     // Long enough for the bubble's window to be gone before the picture
     // covers the screen, so it does not stay on top of it.
     std::thread::sleep(Duration::from_millis(150));
-    let note = page_note(left.map(|left| left.saturating_sub(1)));
-    crate::platform::show_page(shot, &pairs, Some(&note));
-    true
+    let screen = std::thread::spawn(move || crate::platform::show_page(shot, received));
+
+    let painted = std::sync::Mutex::new(Vec::new());
+    let found = |batch: Vec<(usize, String)>| {
+        let mut painted = painted.lock().unwrap();
+        painted.extend(batch.into_iter().filter_map(|(index, text)| {
+            let block = &blocks[index];
+            let text = crate::page::match_case(&block.text, &text, &cfg.target_lang);
+            if crate::page::wrong_script(&block.text, &text, &cfg.target_lang) {
+                crate::trace!("page      left as it is, came back in another script: {text:?}");
+                return None;
+            }
+            Some((block.clone(), text))
+        }));
+        let _ = updates.send(crate::platform::PageUpdate::Paint(painted.clone(), page_working_note()));
+    };
+    let outcome = translator.translate_many(&texts, picture.as_deref(), cfg, &found);
+    let pairs = painted.into_inner().unwrap();
+    crate::trace!(
+        "page      {} of {} paragraphs translated in {:?}",
+        pairs.len(),
+        texts.len(),
+        started.elapsed()
+    );
+
+    let shown = !pairs.is_empty();
+    if shown {
+        if pairs.len() < texts.len() {
+            crate::telemetry::record("ocr_page", "partial");
+        }
+        let note = page_note(left.map(|left| left.saturating_sub(1)));
+        let _ = updates.send(crate::platform::PageUpdate::Paint(pairs, note));
+    } else {
+        let _ = updates.send(crate::platform::PageUpdate::Close);
+        match outcome {
+            Err(errors) => {
+                crate::telemetry::failed("ocr_page", &errors);
+                for (provider, err) in &errors {
+                    crate::trace!("translate {} FAILED: {err}", provider.label());
+                }
+                let _ = ui.send(UiEvent::Failed { errors });
+            }
+            Ok(_) => {
+                crate::telemetry::record("ocr_page", "no_translated_blocks");
+                let _ = ui.send(UiEvent::Unreadable { at });
+            }
+        }
+        wake_ui();
+    }
+    // The screen stays up until it is put away; the painter behind it stops
+    // once there is nothing left to send.
+    drop(updates);
+    let _ = screen.join();
+    shown
+}
+
+/// The line along the bottom of a screen still being translated.
+fn page_working_note() -> String {
+    format!(
+        "{}  ·  {}",
+        crate::i18n::t("Translating…", "Çevriliyor…", "Traduciendo…"),
+        close_hint()
+    )
+}
+
+fn close_hint() -> &'static str {
+    crate::i18n::t(
+        "Press any key or click to close",
+        "Kapatmak için bir tuşa bas ya da tıkla",
+        "Pulsa una tecla o haz clic para cerrar",
+    )
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -788,11 +829,7 @@ fn translate_page(
 /// one.
 fn page_note(left: Option<u32>) -> String {
     use crate::i18n::{UiLang, lang};
-    let close = crate::i18n::t(
-        "Press any key or click to close",
-        "Kapatmak için bir tuşa bas ya da tıkla",
-        "Pulsa una tecla o haz clic para cerrar",
-    );
+    let close = close_hint();
     let Some(left) = left else {
         return close.to_string();
     };
@@ -960,6 +997,7 @@ mod tests {
         Request::Selection(Trigger {
             at: Some((x, 0.0)),
             clipboard_before: None,
+            on_text: true,
         })
     }
 
@@ -1023,6 +1061,7 @@ mod tests {
             Trigger {
                 at: Some((0.0, 0.0)),
                 clipboard_before: None,
+                on_text: true,
             },
             Duration::from_millis(100),
         );
@@ -1054,6 +1093,7 @@ mod tests {
             Trigger {
                 at: Some((7.0, 0.0)),
                 clipboard_before: None,
+                on_text: true,
             },
             Duration::from_millis(50),
         );
@@ -1076,6 +1116,7 @@ mod tests {
             Trigger {
                 at: None,
                 clipboard_before: None,
+                on_text: true,
             },
             Duration::from_millis(100),
         );

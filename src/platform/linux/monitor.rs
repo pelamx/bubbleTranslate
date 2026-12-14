@@ -260,6 +260,7 @@ pub fn spawn(on_trigger: impl Fn(Trigger) + Send + 'static) -> std::io::Result<(
                     // directly, so there is no copy of our own to tell apart
                     // from one the interface made.
                     clipboard_before: None,
+                    on_text: true,
                 });
             };
 

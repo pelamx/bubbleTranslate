@@ -106,6 +106,76 @@ pub struct Trigger {
     /// during this gesture is the selection. `None` for a gesture with no
     /// press to sample at, such as a shift- or select-all selection.
     pub clipboard_before: Option<isize>,
+    /// Whether the gesture began where there could be text. Only Windows
+    /// can tell, from the pointer's shape; `true` wherever it cannot. A drag
+    /// that began on an arrow moved a window or a file, and is not worth a
+    /// synthetic Ctrl+C.
+    pub on_text: bool,
+}
+
+/// What a translated screen is told while it is up. Each `Paint` carries
+/// every translation found so far, not only the new ones, so one that is
+/// overtaken by the next can be skipped.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub enum PageUpdate {
+    /// The translations to paint, and the line along the bottom.
+    Paint(Vec<(crate::page::Block, String)>, String),
+    /// Nothing could be translated after all: put the screen away.
+    Close,
+}
+
+/// Shows a translated screen and keeps it current until it is put away.
+///
+/// The screen goes up as soon as the first update arrives, which the engine
+/// sends before any translation is back, and each later one is painted onto a
+/// fresh copy of the photograph on a thread of its own, so the window never
+/// waits on the painter. `show` blocks until a key or a click; `replace` and
+/// `close` must do nothing once it has returned.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub(crate) fn run_page<F: Send + 'static>(
+    updates: std::sync::mpsc::Receiver<PageUpdate>,
+    paint: impl Fn(&[(crate::page::Block, String)], &str) -> F + Send + 'static,
+    show: impl FnOnce(F),
+    replace: impl Fn(F) + Send + 'static,
+    close: impl Fn() + Send + 'static,
+) {
+    let Ok(PageUpdate::Paint(pairs, note)) = updates.recv() else {
+        return;
+    };
+    let first = paint(&pairs, &note);
+    let down = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let follower = std::thread::spawn({
+        let down = down.clone();
+        move || {
+            use std::sync::atomic::Ordering::SeqCst;
+            while let Ok(mut update) = updates.recv() {
+                // Only the newest matters: it holds everything the others did.
+                while let Ok(newer) = updates.try_recv() {
+                    update = newer;
+                }
+                match update {
+                    PageUpdate::Paint(pairs, note) if !down.load(SeqCst) => {
+                        replace(paint(&pairs, &note));
+                    }
+                    PageUpdate::Paint(..) => {}
+                    PageUpdate::Close => {
+                        // Asked again until the screen is down: a close that
+                        // arrives while it is still going up would be lost.
+                        while !down.load(SeqCst) {
+                            close();
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    show(first);
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Joined so a painter left over from this screen can never paint onto
+    // the next one. It ends when the engine lets go of its sender.
+    let _ = follower.join();
 }
 
 /// Where the pointer is, in the same space a [`Trigger`] anchor is given in.

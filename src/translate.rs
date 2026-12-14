@@ -121,10 +121,14 @@ const SCREEN_EFFORT: &str = "low";
 /// before it. A ceiling, as [`CLAUDE_MAX_TOKENS`] is.
 const SCREEN_MAX_TOKENS: u32 = 16_000;
 
-/// How much of a screen goes out in one request. A screen is usually well
-/// under it, so it is usually one request — which is the point: every
-/// paragraph is translated knowing what the rest of the screen says.
-const SCREEN_BATCH_CHARS: usize = 12_000;
+/// How much of a screen goes out in one request. The requests go out
+/// together, and Claude writes each answer from the start, so a screen sent
+/// whole took as long as all of its translation took to write: about 9 s for
+/// 55 paragraphs, against 5 to 6 s in six parts. Each part still carries the
+/// picture of the whole screen, so no paragraph loses what is around it.
+/// Smaller parts were not faster: every request takes about 2 s however
+/// little it carries.
+const SCREEN_BATCH_CHARS: usize = 600;
 
 /// How long a screen's request may take. The translator's own ten seconds is
 /// sized for a selection; a full screen's answer is written word by word.
@@ -290,21 +294,25 @@ impl Translator {
     /// for the whole screen first — with `picture`, the screen itself, to
     /// read each paragraph off again — and only what it did not translate
     /// goes through the chain, without Claude, which has had its turn.
+    ///
+    /// `found` is told each request's translations as they come back, by
+    /// index, so a screen can be painted before the slowest one is in.
     pub fn translate_many(
         &self,
         texts: &[String],
         picture: Option<&[u8]>,
         cfg: &Config,
+        found: &(dyn Fn(Vec<(usize, String)>) + Sync),
     ) -> Result<Vec<Option<String>>, Vec<(Provider, TranslateError)>> {
         let mut cfg = cfg.clone();
         if cfg.deepl_api_key.trim().is_empty() {
             cfg.providers.retain(|p| *p != Provider::DeepL);
         }
         if !cfg.screen_goes_to_claude() {
-            return self.translate_chain(texts, &cfg);
+            return self.translate_chain(texts, &cfg, found);
         }
         let mut results = vec![None; texts.len()];
-        let failed = self.claude_page(texts, picture, &cfg, &mut results).err();
+        let failed = self.claude_page(texts, picture, &cfg, &mut results, found).err();
         if let Some(err) = &failed {
             crate::trace!("translate Claude (screen) FAILED: {err}");
         }
@@ -314,7 +322,10 @@ impl Translator {
         }
         cfg.providers.retain(|p| *p != Provider::Claude);
         let rest: Vec<String> = missing.iter().map(|&i| texts[i].clone()).collect();
-        match self.translate_chain(&rest, &cfg) {
+        let found_rest = |batch: Vec<(usize, String)>| {
+            found(batch.into_iter().map(|(i, text)| (missing[i], text)).collect());
+        };
+        match self.translate_chain(&rest, &cfg, &found_rest) {
             Ok(found) => {
                 for (index, text) in missing.into_iter().zip(found) {
                     results[index] = text;
@@ -338,6 +349,7 @@ impl Translator {
         &self,
         texts: &[String],
         cfg: &Config,
+        found: &(dyn Fn(Vec<(usize, String)>) + Sync),
     ) -> Result<Vec<Option<String>>, Vec<(Provider, TranslateError)>> {
         let batches = page_batches(texts);
         // The whole screen in reading order, handed to each request as context
@@ -365,11 +377,18 @@ impl Translator {
                         let Some(batch) = batches.get(at) else {
                             return;
                         };
+                        let mut done = Vec::new();
                         for (index, outcome) in self.translate_batch(texts, batch, cfg, context) {
                             match outcome {
-                                Ok(text) => results.lock().unwrap()[index] = Some(text),
+                                Ok(text) => {
+                                    results.lock().unwrap()[index] = Some(text.clone());
+                                    done.push((index, text));
+                                }
                                 Err(mut failed) => errors.lock().unwrap().append(&mut failed),
                             }
+                        }
+                        if !done.is_empty() {
+                            found(done);
                         }
                     }
                 });
@@ -1455,6 +1474,7 @@ impl Translator {
         picture: Option<&[u8]>,
         cfg: &Config,
         results: &mut [Option<String>],
+        found: &(dyn Fn(Vec<(usize, String)>) + Sync),
     ) -> Result<(), TranslateError> {
         let key = cfg.anthropic_api_key.trim();
         let target = cfg.target_lang.trim();
@@ -1478,7 +1498,13 @@ impl Translator {
                 let asks: Vec<_> = batches
                     .iter()
                     .map(|batch| {
-                        scope.spawn(|| self.claude_paragraphs(texts, batch, picture, target, key))
+                        scope.spawn(|| {
+                            let answer = self.claude_paragraphs(texts, batch, picture, target, key);
+                            if let Ok(done) = &answer {
+                                found(done.clone());
+                            }
+                            answer
+                        })
                     })
                     .collect();
                 asks.into_iter()
@@ -2149,7 +2175,7 @@ mod tests {
             ..Config::default()
         };
         let out = Translator::new()
-            .translate_many(&[p0, p1], None, &cfg)
+            .translate_many(&[p0, p1], None, &cfg, &|_| {})
             .expect("the mock answers");
 
         unsafe {

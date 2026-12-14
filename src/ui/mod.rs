@@ -540,6 +540,9 @@ impl BubbleApp {
         self.readiness_checked = Instant::now();
         let was_ok = self.main.lock().unwrap().readiness.ok;
         if let Some(readiness) = capture::recheck(was_ok) {
+            if readiness.ok {
+                crate::telemetry::record("app", "capture_ready");
+            }
             self.readiness_warning = (!readiness.ok).then(|| readiness.summary.clone());
             self.main.lock().unwrap().readiness = readiness;
         }

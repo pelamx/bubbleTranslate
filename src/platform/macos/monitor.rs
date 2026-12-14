@@ -324,6 +324,7 @@ fn run(on_trigger: impl Fn(Trigger) + Send + 'static) {
                     on_trigger(Trigger {
                         at: Some((p.x, p.y)),
                         clipboard_before: pressed.map(|(_, count, _)| count),
+                        on_text: true,
                     });
                 }
             }
@@ -358,6 +359,7 @@ fn run(on_trigger: impl Fn(Trigger) + Send + 'static) {
                     on_trigger(Trigger {
                         at: Some((p.x, p.y)),
                         clipboard_before: None,
+                        on_text: true,
                     });
                 }
             }
